@@ -65,16 +65,17 @@ export default function Home() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [video, setVideo] = useState<{ id: string; start: number; title: string } | null>(null);
+  const [video, setVideo] = useState<{ id: string; start: number; title: string; play: boolean } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [msgs]);
 
-  function open(c: Citation) {
+  // play = true only for an explicit click; answers just cue the video, paused
+  function open(c: Citation, play = true) {
     if (c.source_type === "video" && c.youtube_id && c.start_sec != null) {
-      setVideo({ id: c.youtube_id, start: Math.floor(c.start_sec), title: c.title });
+      setVideo({ id: c.youtube_id, start: Math.floor(c.start_sec), title: c.title, play });
     } else {
       window.open(c.url, "_blank", "noopener");
     }
@@ -122,7 +123,7 @@ export default function Home() {
           degraded: d.meta?.retrieval_mode === "keyword",
         };
         const first = (d.citations as Citation[]).find((c) => c.source_type === "video");
-        if (first && !video) open(first);
+        if (first && !video) open(first, false);
       } else if (res.status === 429) {
         msg = { role: "assistant", text: `You're asking quickly! Try again in ${d.retry_after_s}s.`, error: true };
       } else if (res.status === 422) {
@@ -303,9 +304,9 @@ export default function Home() {
         <div className="aspect-video w-full overflow-hidden rounded-xl bg-zinc-900">
           {video ? (
             <iframe
-              key={`${video.id}-${video.start}`}
+              key={`${video.id}-${video.start}-${video.play}`}
               className="h-full w-full"
-              src={`https://www.youtube-nocookie.com/embed/${video.id}?start=${video.start}&autoplay=1`}
+              src={`https://www.youtube-nocookie.com/embed/${video.id}?start=${video.start}${video.play ? "&autoplay=1" : ""}`}
               title={video.title}
               allow="autoplay; encrypted-media; picture-in-picture"
               allowFullScreen
