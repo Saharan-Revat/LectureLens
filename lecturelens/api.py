@@ -1,0 +1,91 @@
+"""FastAPI app.
+
+Run locally:  uv run uvicorn lecturelens.api:app --reload
+"""
+
+import logging
+import os
+import uuid
+
+from dotenv import load_dotenv
+
+load_dotenv(".env")
+
+from fastapi import FastAPI, HTTPException, Request  # noqa: E402
+from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
+from pydantic import BaseModel, Field, field_validator  # noqa: E402
+
+from . import rag  # noqa: E402
+from .guards import RateLimiter, TTLCache  # noqa: E402
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+log = logging.getLogger("lecturelens")
+
+COURSES = {"mit-18.06-s10"}
+MAX_QUESTION_CHARS = 500
+
+app = FastAPI(title="LectureLens")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:3000").split(","),
+    allow_methods=["GET", "POST"], allow_headers=["*"],
+)
+cache = TTLCache()
+limiter = RateLimiter(per_min=int(os.getenv("RATE_PER_MIN", "10")), burst=int(os.getenv("RATE_BURST", "5")))
+
+
+class ChatRequest(BaseModel):
+    question: str = Field(min_length=2, max_length=MAX_QUESTION_CHARS)
+    course_id: str = "mit-18.06-s10"
+
+    @field_validator("question")
+    @classmethod
+    def strip(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if len(v) < 2:
+            raise ValueError("question is empty")
+        return v
+
+
+def client_id(req: Request) -> str:
+    # behind Render's proxy the real client IP is the first X-Forwarded-For entry
+    fwd = req.headers.get("x-forwarded-for")
+    return fwd.split(",")[0].strip() if fwd else (req.client.host if req.client else "unknown")
+
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+
+
+@app.post("/chat")
+def chat(body: ChatRequest, request: Request):
+    rid = uuid.uuid4().hex[:12]
+    if body.course_id not in COURSES:
+        raise HTTPException(404, "unknown course")
+
+    ok, retry = limiter.allow(client_id(request))
+    if not ok:
+        return JSONResponse({"error": "Too many questions, please wait a moment.", "retry_after_s": retry},
+                            status_code=429, headers={"Retry-After": str(retry)})
+
+    key = cache.key(body.course_id, body.question)
+    if (hit := cache.get(key)) is not None:
+        log.info("rid=%s cache=hit", rid)
+        return {**hit, "request_id": rid, "cached": True}
+
+    try:
+        ans = rag.answer(body.question, body.course_id)
+    except Exception:
+        log.exception("rid=%s answer failed", rid)
+        return JSONResponse({"error": "The assistant is temporarily unavailable. Please try again shortly.",
+                             "request_id": rid}, status_code=503)
+
+    out = ans.to_dict()
+    log.info("rid=%s lang=%s answerable=%s mode=%s providers=%s latency_ms=%s",
+             rid, ans.language, ans.answerable, ans.meta.get("retrieval_mode"),
+             ans.meta.get("providers"), ans.meta.get("latency_ms"))
+    if ans.meta.get("retrieval_mode") == "hybrid":  # don't cache degraded answers
+        cache.set(key, out)
+    return {**out, "request_id": rid, "cached": False}

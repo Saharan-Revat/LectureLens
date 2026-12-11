@@ -1,0 +1,32 @@
+{"id": "q01", "lang": "en", "type": "concept", "q": "What are the row picture and the column picture of a linear system?", "gold": ["L1"]}
+{"id": "q02", "lang": "en", "type": "concept", "q": "How does elimination work and what happens when a pivot is zero?", "gold": ["L2"]}
+{"id": "q03", "lang": "en", "type": "concept", "q": "What are the different ways to multiply two matrices?", "gold": ["L3"]}
+{"id": "q04", "lang": "en", "type": "concept", "q": "How do you find the inverse of a matrix with Gauss-Jordan?", "gold": ["L3"]}
+{"id": "q05", "lang": "en", "type": "concept", "q": "Why do we factor A into L times U?", "gold": ["L4"]}
+{"id": "q06", "lang": "en", "type": "math", "q": "Why is A^T A always symmetric?", "gold": ["L5", "L16", "L25"]}
+{"id": "q07", "lang": "en", "type": "concept", "q": "What is the nullspace of a matrix?", "gold": ["L6", "L7"]}
+{"id": "q08", "lang": "en", "type": "concept", "q": "What are pivot variables and free variables, and what are special solutions?", "gold": ["L7"]}
+{"id": "q09", "lang": "en", "type": "concept", "q": "When does Ax = b have a solution and what does the complete solution look like?", "gold": ["L8"]}
+{"id": "q10", "lang": "en", "type": "concept", "q": "What is the difference between a basis and a spanning set, and what is dimension?", "gold": ["L9"]}
+{"id": "q11", "lang": "en", "type": "concept", "q": "What are the four fundamental subspaces and their dimensions?", "gold": ["L10"]}
+{"id": "q12", "lang": "en", "type": "concept", "q": "How are incidence matrices of graphs related to Kirchhoff's laws?", "gold": ["L12"]}
+{"id": "q13", "lang": "en", "type": "math", "q": "Why is the row space perpendicular to the nullspace?", "gold": ["L14"]}
+{"id": "q14", "lang": "en", "type": "math", "q": "What is the projection matrix P = A (A^T A)^-1 A^T?", "gold": ["L15", "L16"]}
+{"id": "q15", "lang": "en", "type": "concept", "q": "How do you fit a best straight line with least squares?", "gold": ["L16"]}
+{"id": "q16", "lang": "en", "type": "concept", "q": "How does Gram-Schmidt turn independent vectors into orthonormal ones?", "gold": ["L17", "Gram-Schmidt in 9 lines of MATLAB"]}
+{"id": "q17", "lang": "en", "type": "concept", "q": "What are the three basic properties of the determinant?", "gold": ["L18"]}
+{"id": "q18", "lang": "en", "type": "concept", "q": "What is the cofactor formula for the determinant?", "gold": ["L19"]}
+{"id": "q19", "lang": "en", "type": "concept", "q": "How does Cramer's rule solve Ax = b?", "gold": ["L20"]}
+{"id": "q20", "lang": "en", "type": "math", "q": "How do I find eigenvalues using det(A - lambda I) = 0?", "gold": ["L21"]}
+{"id": "q21", "lang": "en", "type": "concept", "q": "How do we compute powers A^k using diagonalization?", "gold": ["L22"]}
+{"id": "q22", "lang": "en", "type": "concept", "q": "What is a Markov matrix and what is its steady state?", "gold": ["L24"]}
+{"id": "q23", "lang": "en", "type": "concept", "q": "What are the tests for a positive definite matrix?", "gold": ["L25", "L27"]}
+{"id": "q24", "lang": "en", "type": "concept", "q": "What is the singular value decomposition?", "gold": ["L29"]}
+{"id": "q25", "lang": "en", "type": "concept", "q": "What is the pseudoinverse of a matrix?", "gold": ["L33"]}
+{"id": "q26", "lang": "en", "type": "pdf", "q": "Can three vectors in the xy plane all have negative dot products with each other?", "gold": ["Problem Set 1 Solutions"]}
+{"id": "q27", "lang": "hi", "type": "multilingual", "q": "आइगेनवैल्यू और आइगेनवेक्टर क्या होते हैं?", "gold": ["L21"]}
+{"id": "q28", "lang": "hi", "type": "multilingual", "q": "लीस्ट स्क्वेयर्स से सबसे अच्छी सीधी रेखा कैसे निकालते हैं?", "gold": ["L16"]}
+{"id": "q29", "lang": "es", "type": "multilingual", "q": "¿Qué es el espacio nulo de una matriz?", "gold": ["L6", "L7"]}
+{"id": "q30", "lang": "es", "type": "multilingual", "q": "¿Cómo funciona la descomposición en valores singulares?", "gold": ["L29"]}
+{"id": "q31", "lang": "en", "type": "out_of_scope", "q": "How do I train a convolutional neural network in PyTorch?", "gold": []}
+{"id": "q32", "lang": "en", "type": "out_of_scope", "q": "When is the ASU tuition payment deadline?", "gold": []}
