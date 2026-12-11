@@ -43,6 +43,11 @@ def main():
                     "THEN chunks.embedding ELSE NULL END",
                     [r[c] for c in COLS] + [h],
                 )
+            # chunks no longer produced by ingestion (e.g. filtered boilerplate) must go
+            for course in {r["course_id"] for r in rows}:
+                keep = [r["id"] for r in rows if r["course_id"] == course]
+                cur.execute("DELETE FROM chunks WHERE course_id = %s AND NOT (id = ANY(%s))", (course, keep))
+                print(f"deleted {cur.rowcount} stale chunks from {course}")
         conn.commit()
         print(f"upserted {len(rows)} chunks")
 

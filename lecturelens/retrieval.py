@@ -72,25 +72,50 @@ class Hit:
 
 FIELDS = "id, source_type, source_title, lecture, youtube_id, start_sec, page, url, text"
 
+# Optional lecture filter: NULL = whole course, else only these lecture numbers.
+LECTURE_FILTER = "AND (%(lectures)s::text[] IS NULL OR lecture = ANY(%(lectures)s))"
+
 KEYWORD_SQL = f"""
-SELECT {FIELDS} FROM chunks
-WHERE course_id = %(course)s AND tsv @@ q
+SELECT {FIELDS} FROM chunks, (SELECT replace(plainto_tsquery('english', %(q)s)::text, '&', '|')::tsquery AS q) qq
+WHERE course_id = %(course)s AND tsv @@ q {LECTURE_FILTER}
 ORDER BY ts_rank_cd(tsv, q) DESC LIMIT %(n)s
 """
-# websearch_to_tsquery ANDs every word, which is too strict for natural questions;
-# OR the lexemes instead and let ranking sort it out.
-KEYWORD_FROM = "FROM chunks, (SELECT replace(plainto_tsquery('english', %(q)s)::text, '&', '|')::tsquery AS q) qq"
-KEYWORD_SQL = KEYWORD_SQL.replace("FROM chunks", KEYWORD_FROM, 1)
+# (plainto_tsquery ANDs every word, too strict for natural questions: we OR the
+# lexemes instead and let ranking sort it out.)
 
 DENSE_SQL = f"""
 SELECT {FIELDS} FROM chunks
-WHERE course_id = %(course)s AND embedding IS NOT NULL
+WHERE course_id = %(course)s AND embedding IS NOT NULL {LECTURE_FILTER}
 ORDER BY embedding <=> %(v)s LIMIT %(n)s
 """
 
+# The caption chunk playing at a given moment of a lecture (chunks overlap, so take
+# the one that started most recently before that time).
+AT_TIME_SQL = f"""
+SELECT {FIELDS} FROM chunks
+WHERE course_id = %(course)s AND lecture = %(lecture)s AND source_type = 'video'
+  AND start_sec <= %(t)s AND end_sec >= %(t)s - 30
+ORDER BY start_sec DESC LIMIT 2
+"""
 
-def search(query: str, course_id: str, k: int = 6) -> tuple[list[Hit], str]:
-    """Return top-k hits and the mode used: 'hybrid' or 'keyword'."""
+CONTEXT_WEIGHT = 0.5  # boost for lectures cited in the previous answer
+
+
+def _ranked(q: str, v, course_id: str, lectures: list[str] | None) -> tuple[list, list]:
+    p = {"q": q, "v": v, "course": course_id, "n": CANDIDATES, "lectures": lectures}
+    kw = run_query(KEYWORD_SQL, p)
+    dense = run_query(DENSE_SQL, p) if v is not None else []
+    return kw, dense
+
+
+def search(query: str, course_id: str, k: int = 6, *, lecture: str | None = None,
+           at_sec: float | None = None, context_lectures: list[str] | None = None) -> tuple[list[Hit], str]:
+    """Return top-k hits and the mode used: 'hybrid' or 'keyword'.
+
+    lecture:           the student named a lecture -> search only inside it
+    at_sec:            ...and a moment in it -> that caption chunk is pinned first
+    context_lectures:  lectures cited in the previous answer -> ranked higher, not exclusive
+    """
     q = canonicalize(query)
     # embed first, outside any DB connection: don't hold a connection during an API call
     v, mode = None, "hybrid"
@@ -99,14 +124,43 @@ def search(query: str, course_id: str, k: int = 6) -> tuple[list[Hit], str]:
     except Exception as e:  # quota, network, missing key: degrade, don't fail
         log.warning("dense retrieval unavailable, keyword only: %s", str(e)[:200])
         mode = "keyword"
-    kw = run_query(KEYWORD_SQL, {"q": q, "course": course_id, "n": CANDIDATES})
-    dense = run_query(DENSE_SQL, {"v": v, "course": course_id, "n": CANDIDATES}) if v is not None else []
+
+    rankings = []  # (rows, weight)
+    if lecture:
+        kw, dense = _ranked(q, v, course_id, [lecture])
+        rankings += [(kw, KEYWORD_WEIGHT if dense else 1.0), (dense, 1.0)]
+    else:
+        kw, dense = _ranked(q, v, course_id, None)
+        rankings += [(kw, KEYWORD_WEIGHT if dense else 1.0), (dense, 1.0)]
+        if context_lectures:
+            ckw, cdense = _ranked(q, v, course_id, context_lectures)
+            rankings += [(cdense or ckw, CONTEXT_WEIGHT)]
 
     scores, rows = {}, {}
-    kw_weight = KEYWORD_WEIGHT if dense else 1.0  # keyword-only when degraded
-    for ranking, w in ((kw, kw_weight), (dense, 1.0)):
+    for ranking, w in rankings:
         for rank, row in enumerate(ranking):
             rows[row[0]] = row
             scores[row[0]] = scores.get(row[0], 0) + w / (RRF_K + rank + 1)
     top = sorted(scores, key=scores.get, reverse=True)[:k]
-    return [Hit(*rows[i], score=round(scores[i], 4)) for i in top], mode
+
+    pinned = []
+    if lecture and at_sec is not None:
+        pinned = run_query(AT_TIME_SQL, {"course": course_id, "lecture": lecture, "t": at_sec})
+        pinned = list(reversed(pinned))  # chronological
+    pinned_ids = [r[0] for r in pinned]
+    for r in pinned:
+        rows[r[0]] = r
+    ordered = pinned_ids + [i for i in top if i not in pinned_ids]
+    return [Hit(*rows[i], score=round(scores.get(i, 1.0), 4)) for i in ordered[:k]], mode
+
+
+def lecture_titles(course_id: str) -> dict[str, str]:
+    global _titles
+    if _titles is None:
+        rows = run_query("SELECT DISTINCT lecture, source_title FROM chunks WHERE course_id = %(c)s AND lecture IS NOT NULL",
+                         {"c": course_id})
+        _titles = dict(rows)
+    return _titles
+
+
+_titles: dict[str, str] | None = None

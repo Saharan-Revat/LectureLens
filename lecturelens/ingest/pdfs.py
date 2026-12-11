@@ -15,6 +15,20 @@ from .math_text import CMSY_FIX, clean_glyphs
 
 LINE_TOL = 3.5  # points: spans whose vertical centres differ less share a line
 CHUNK_CHARS = 1400
+MIN_CHUNK_CHARS = 80
+
+# OCW appends a citation/terms footer page to every PDF. It matches almost any
+# "about this lecture/course" question and crowds out real content, so drop it.
+BOILERPLATE = [
+    re.compile(r"MIT OpenCourseWare\s*\n?\s*https?://ocw\.mit\.edu", re.I),
+    re.compile(r"For information about citing these materials.*?(ocw\.mit\.edu/terms\s*\.?)", re.I | re.S),
+]
+
+
+def strip_boilerplate(text: str) -> str:
+    for pat in BOILERPLATE:
+        text = pat.sub("", text)
+    return text.strip()
 
 
 def _span_text(span) -> str:
@@ -61,11 +75,11 @@ def chunk_pdf(path: str) -> list[dict]:
     chunks = []
     for pno, page in enumerate(doc, start=1):
         buf = ""
-        for line in page_lines(page):
+        for line in strip_boilerplate("\n".join(page_lines(page))).splitlines():
             if len(buf) + len(line) > CHUNK_CHARS and buf:
                 chunks.append({"page": pno, "text": buf.strip()})
                 buf = buf[-200:]  # small overlap within the page
             buf += line + "\n"
-        if buf.strip():
+        if len(buf.strip()) >= MIN_CHUNK_CHARS:
             chunks.append({"page": pno, "text": buf.strip()})
     return chunks

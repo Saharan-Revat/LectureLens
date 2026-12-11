@@ -44,3 +44,5 @@ CREATE TABLE IF NOT EXISTS query_log (
     feedback_note   TEXT
 );
 CREATE INDEX IF NOT EXISTS query_log_created_idx ON query_log (created_at);
+
+ALTER TABLE query_log ADD COLUMN IF NOT EXISTS status TEXT;  -- answered | clarify | off_topic

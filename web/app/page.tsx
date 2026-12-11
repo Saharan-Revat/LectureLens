@@ -15,17 +15,23 @@ type Citation = {
   source_type: "video" | "pdf";
   title: string;
   url: string;
+  lecture: string | null;
   start_sec: number | null;
   page: number | null;
   youtube_id: string | null;
   snippet: string;
 };
 
+type LectureOption = { lecture: string; title: string };
+
 type Msg =
   | { role: "user"; text: string }
   | {
       role: "assistant";
       text: string;
+      question?: string; // what this replies to, so a clarification can re-ask it
+      status?: "answered" | "clarify" | "off_topic";
+      options?: LectureOption[];
       answerable?: boolean;
       citations?: Citation[];
       requestId?: string;
@@ -74,17 +80,31 @@ export default function Home() {
     }
   }
 
-  async function ask(q: string) {
+  // Recent turns let the server resolve follow-ups ("what is it?"); lectures cited in
+  // the last answer are where the next question most likely points.
+  function context() {
+    const ok = msgs.filter((m) => !(m.role === "assistant" && m.error));
+    const history = ok.slice(-6).map((m) => ({ role: m.role, text: m.text.slice(0, 2000) }));
+    const lastAnswer = [...ok].reverse().find((m) => m.role === "assistant" && m.status === "answered");
+    const lectures =
+      lastAnswer && lastAnswer.role === "assistant"
+        ? [...new Set((lastAnswer.citations ?? []).map((c) => c.lecture).filter((l): l is string => !!l))].slice(0, 5)
+        : [];
+    return { history, context_lectures: lectures };
+  }
+
+  async function ask(q: string, focus?: LectureOption) {
     q = q.trim();
     if (!q || busy) return;
     setInput("");
     setBusy(true);
-    setMsgs((m) => [...m, { role: "user", text: q }]);
+    const ctx = context();
+    setMsgs((m) => [...m, { role: "user", text: focus ? `${focus.title}: ${q}` : q }]);
     try {
       const res = await fetch(`${API}/chat`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: q, course_id: COURSE }),
+        body: JSON.stringify({ question: q, course_id: COURSE, ...ctx, focus_lecture: focus?.lecture ?? null }),
       });
       const d = await res.json();
       let msg: Msg;
@@ -92,6 +112,9 @@ export default function Home() {
         msg = {
           role: "assistant",
           text: d.answer,
+          question: q,
+          status: d.status,
+          options: d.clarify_options,
           answerable: d.answerable,
           citations: d.citations,
           requestId: d.request_id,
@@ -191,6 +214,21 @@ export default function Home() {
                     {m.answerable ? linkCitations(m.text) : m.text}
                   </ReactMarkdown>
                 </div>
+
+                {m.status === "clarify" && !!m.options?.length && (
+                  <div className="flex flex-wrap gap-2">
+                    {m.options.map((o) => (
+                      <button
+                        key={o.lecture}
+                        onClick={() => m.question && ask(m.question, o)}
+                        disabled={busy}
+                        className="rounded-full border border-blue-300 px-3 py-1.5 text-sm text-blue-700 hover:bg-blue-50 disabled:opacity-50 dark:border-blue-800 dark:text-blue-300 dark:hover:bg-blue-950"
+                      >
+                        {o.title}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {!!m.citations?.length && (
                   <ul className="space-y-1 text-sm">

@@ -28,11 +28,11 @@ def log_query(request_id: str, course_id: str, client: str, question: str, out: 
         with pool().connection() as conn:
             conn.execute(
                 """INSERT INTO query_log (request_id, course_id, client_hash, question, language, search_query,
-                       retrieval_mode, providers, answerable, cached, latency_ms, retrieved_ids, cited_ids, error)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                       retrieval_mode, providers, answerable, status, cached, latency_ms, retrieved_ids, cited_ids, error)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (request_id, course_id, client_hash(client), question, out.get("language"),
                  meta.get("search_query"), meta.get("retrieval_mode"), meta.get("providers"),
-                 out.get("answerable"), cached, None if cached else meta.get("latency_ms"),
+                 out.get("answerable"), out.get("status"), cached, None if cached else meta.get("latency_ms"),
                  meta.get("retrieved_ids"), [c["chunk_id"] for c in out.get("citations", [])], error),
             )
     except Exception as e:
@@ -57,7 +57,8 @@ def stats(course_id: str, days: int = 7) -> dict:
         row = conn.execute(
             """SELECT count(*),
                       count(*) FILTER (WHERE cached),
-                      count(*) FILTER (WHERE answerable IS FALSE),
+                      count(*) FILTER (WHERE status = 'off_topic'),
+                      count(*) FILTER (WHERE status = 'clarify'),
                       count(*) FILTER (WHERE retrieval_mode = 'keyword'),
                       count(*) FILTER (WHERE 'groq' = ANY(providers)),
                       count(*) FILTER (WHERE error IS NOT NULL),
@@ -71,7 +72,7 @@ def stats(course_id: str, days: int = 7) -> dict:
         langs = conn.execute(
             """SELECT language, count(*) FROM query_log WHERE course_id=%s AND created_at > now() - make_interval(days => %s)
                GROUP BY 1 ORDER BY 2 DESC""", (course_id, days)).fetchall()
-    keys = ["questions", "cache_hits", "refused", "degraded_keyword_only", "groq_failovers", "errors",
+    keys = ["questions", "cache_hits", "off_topic", "clarified", "degraded_keyword_only", "groq_failovers", "errors",
             "p50_latency_ms", "p95_latency_ms", "thumbs_up", "thumbs_down"]
     d = dict(zip(keys, row))
     d["languages"] = dict(langs)
