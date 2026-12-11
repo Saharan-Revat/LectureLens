@@ -29,11 +29,11 @@ def source_key(c) -> str:
     return f"L{c['lecture']}" if c["source_type"] == "video" else c["source_title"]
 
 
-def rrf(*rankings, k=60):
+def rrf(*rankings, k=60, weights=None):
     score = {}
-    for r in rankings:
+    for r, w in zip(rankings, weights or [1] * len(rankings)):
         for rank, i in enumerate(r):
-            score[i] = score.get(i, 0) + 1 / (k + rank + 1)
+            score[i] = score.get(i, 0) + w / (k + rank + 1)
     return sorted(score, key=score.get, reverse=True)
 
 
@@ -59,7 +59,7 @@ def main():
         from lecturelens.embeddings import embed_documents, embed_query
         D = np.array(embed_documents([c["search_text"] for c in chunks]))
         D /= np.linalg.norm(D, axis=1, keepdims=True)
-        methods |= {"dense": [], "hybrid": []}
+        methods |= {"dense": [], "hybrid": [], "hyb_w.5": [], "hyb_w.25": []}
 
     for q in qs:
         b = list(np.argsort(-bm25.get_scores(tok(q["q"])))[:50])
@@ -67,7 +67,8 @@ def main():
         if args.dense:
             v = np.array(embed_query(q["q"]))
             d = list(np.argsort(-(D @ (v / np.linalg.norm(v))))[:50])
-            runs |= {"dense": d, "hybrid": rrf(b, d)}
+            runs |= {"dense": d, "hybrid": rrf(b, d), "hyb_w.5": rrf(b, d, weights=[0.5, 1]),
+                     "hyb_w.25": rrf(b, d, weights=[0.25, 1])}
         for m, r in runs.items():
             hit, rr = metrics([keys[i] for i in r], set(q["gold"]))
             methods[m].append((q, hit, rr))

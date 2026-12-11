@@ -1,0 +1,22 @@
+# Render Blueprint for the API (free plan). Secrets are set in the Render dashboard.
+services:
+  - type: web
+    name: lecturelens-api
+    runtime: python
+    plan: free
+    buildCommand: pip install uv && uv sync --frozen --no-dev
+    startCommand: uv run --no-sync uvicorn lecturelens.api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.9"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false   # e.g. https://lecturelens.vercel.app
+      - key: LOG_SALT
+        generateValue: true

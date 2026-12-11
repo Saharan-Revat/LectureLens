@@ -21,6 +21,9 @@ log = logging.getLogger(__name__)
 
 CANDIDATES = 30
 RRF_K = 60
+# Eval (scripts/eval_retrieval.py): equal-weight fusion hurt ranking (MRR 0.75 vs 0.95
+# dense-only); keyword at 0.25 keeps hit@5 = 1.00 and still catches exact terms.
+KEYWORD_WEIGHT = 0.25
 
 _pool: ConnectionPool | None = None
 
@@ -82,9 +85,10 @@ def search(query: str, course_id: str, k: int = 6) -> tuple[list[Hit], str]:
             mode = "keyword"
 
     scores, rows = {}, {}
-    for ranking in (kw, dense):
+    kw_weight = KEYWORD_WEIGHT if dense else 1.0  # keyword-only when degraded
+    for ranking, w in ((kw, kw_weight), (dense, 1.0)):
         for rank, row in enumerate(ranking):
             rows[row[0]] = row
-            scores[row[0]] = scores.get(row[0], 0) + 1 / (RRF_K + rank + 1)
+            scores[row[0]] = scores.get(row[0], 0) + w / (RRF_K + rank + 1)
     top = sorted(scores, key=scores.get, reverse=True)[:k]
     return [Hit(*rows[i], score=round(scores[i], 4)) for i in top], mode

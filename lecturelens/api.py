@@ -11,11 +11,12 @@ from dotenv import load_dotenv
 
 load_dotenv(".env")
 
-from fastapi import FastAPI, HTTPException, Request  # noqa: E402
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
 from pydantic import BaseModel, Field, field_validator  # noqa: E402
 
+from . import observability as obs  # noqa: E402
 from . import rag  # noqa: E402
 from .guards import RateLimiter, TTLCache  # noqa: E402
 
@@ -48,6 +49,12 @@ class ChatRequest(BaseModel):
         return v
 
 
+class FeedbackRequest(BaseModel):
+    request_id: str = Field(min_length=6, max_length=40)
+    rating: int = Field(ge=-1, le=1)
+    note: str | None = Field(default=None, max_length=1000)
+
+
 def client_id(req: Request) -> str:
     # behind Render's proxy the real client IP is the first X-Forwarded-For entry
     fwd = req.headers.get("x-forwarded-for")
@@ -60,12 +67,13 @@ def health():
 
 
 @app.post("/chat")
-def chat(body: ChatRequest, request: Request):
+def chat(body: ChatRequest, request: Request, bg: BackgroundTasks):
     rid = uuid.uuid4().hex[:12]
+    client = client_id(request)
     if body.course_id not in COURSES:
         raise HTTPException(404, "unknown course")
 
-    ok, retry = limiter.allow(client_id(request))
+    ok, retry = limiter.allow(client)
     if not ok:
         return JSONResponse({"error": "Too many questions, please wait a moment.", "retry_after_s": retry},
                             status_code=429, headers={"Retry-After": str(retry)})
@@ -73,12 +81,14 @@ def chat(body: ChatRequest, request: Request):
     key = cache.key(body.course_id, body.question)
     if (hit := cache.get(key)) is not None:
         log.info("rid=%s cache=hit", rid)
+        bg.add_task(obs.log_query, rid, body.course_id, client, body.question, hit, True)
         return {**hit, "request_id": rid, "cached": True}
 
     try:
         ans = rag.answer(body.question, body.course_id)
     except Exception:
         log.exception("rid=%s answer failed", rid)
+        bg.add_task(obs.log_query, rid, body.course_id, client, body.question, None, False, "answer_failed")
         return JSONResponse({"error": "The assistant is temporarily unavailable. Please try again shortly.",
                              "request_id": rid}, status_code=503)
 
@@ -88,4 +98,19 @@ def chat(body: ChatRequest, request: Request):
              ans.meta.get("providers"), ans.meta.get("latency_ms"))
     if ans.meta.get("retrieval_mode") == "hybrid":  # don't cache degraded answers
         cache.set(key, out)
+    bg.add_task(obs.log_query, rid, body.course_id, client, body.question, out, False)
     return {**out, "request_id": rid, "cached": False}
+
+
+@app.post("/feedback")
+def feedback(body: FeedbackRequest):
+    if body.rating == 0:
+        raise HTTPException(422, "rating must be 1 or -1")
+    if not obs.save_feedback(body.request_id, body.rating, body.note):
+        raise HTTPException(404, "unknown request_id")
+    return {"ok": True}
+
+
+@app.get("/stats")
+def stats(course_id: str = "mit-18.06-s10", days: int = 7):
+    return obs.stats(course_id, max(1, min(days, 90)))
