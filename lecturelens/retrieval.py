@@ -11,6 +11,7 @@ import os
 from dataclasses import dataclass
 
 import numpy as np
+import psycopg
 from psycopg_pool import ConnectionPool
 from pgvector.psycopg import register_vector
 
@@ -33,9 +34,26 @@ def pool() -> ConnectionPool:
     if _pool is None:
         _pool = ConnectionPool(
             os.environ["DATABASE_URL"], min_size=1, max_size=5,
-            configure=register_vector, kwargs={"connect_timeout": 10}, open=True,
+            configure=register_vector,
+            # Neon (serverless Postgres) drops idle connections: test each one before
+            # handing it out, recycle idle ones early, and keep TCP keepalives on
+            check=ConnectionPool.check_connection, max_idle=120, max_lifetime=1800,
+            kwargs={"connect_timeout": 10, "keepalives": 1, "keepalives_idle": 30}, open=True,
         )
     return _pool
+
+
+def run_query(sql: str, params: dict, attempts: int = 2) -> list[tuple]:
+    """Execute with one retry on a dropped connection (the pool replaces it)."""
+    for i in range(attempts):
+        try:
+            with pool().connection() as conn:
+                return conn.execute(sql, params).fetchall()
+        except psycopg.OperationalError as e:
+            if i == attempts - 1:
+                raise
+            log.warning("db connection dropped, retrying: %s", str(e)[:120])
+    return []
 
 
 @dataclass
@@ -74,15 +92,15 @@ ORDER BY embedding <=> %(v)s LIMIT %(n)s
 def search(query: str, course_id: str, k: int = 6) -> tuple[list[Hit], str]:
     """Return top-k hits and the mode used: 'hybrid' or 'keyword'."""
     q = canonicalize(query)
-    with pool().connection() as conn:
-        kw = conn.execute(KEYWORD_SQL, {"q": q, "course": course_id, "n": CANDIDATES}).fetchall()
-        dense, mode = [], "hybrid"
-        try:
-            v = np.array(embed_query(q))
-            dense = conn.execute(DENSE_SQL, {"v": v, "course": course_id, "n": CANDIDATES}).fetchall()
-        except Exception as e:  # quota, network, missing key: degrade, don't fail
-            log.warning("dense retrieval unavailable, keyword only: %s", str(e)[:200])
-            mode = "keyword"
+    # embed first, outside any DB connection: don't hold a connection during an API call
+    v, mode = None, "hybrid"
+    try:
+        v = np.array(embed_query(q))
+    except Exception as e:  # quota, network, missing key: degrade, don't fail
+        log.warning("dense retrieval unavailable, keyword only: %s", str(e)[:200])
+        mode = "keyword"
+    kw = run_query(KEYWORD_SQL, {"q": q, "course": course_id, "n": CANDIDATES})
+    dense = run_query(DENSE_SQL, {"v": v, "course": course_id, "n": CANDIDATES}) if v is not None else []
 
     scores, rows = {}, {}
     kw_weight = KEYWORD_WEIGHT if dense else 1.0  # keyword-only when degraded
